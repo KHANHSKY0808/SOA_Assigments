@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . /app/
 
 # Mở cổng cho các dịch vụ SOA
-EXPOSE 8001 8002 8003
+EXPOSE 8001 8002 8003 8004
 
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8001"]
 

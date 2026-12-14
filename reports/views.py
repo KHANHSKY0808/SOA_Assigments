@@ -34,132 +34,158 @@ class ProductReportListCreateAPIView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     # POST /reports/products: Tạo báo cáo sản phẩm mới dựa trên dữ liệu từ Product Service & Order Service
+    # Hỗ trợ cả tạo 1 bản ghi (dict) hoặc tạo hàng loạt (list hoặc {"order_report_id": ..., "items": [...]})
     def post(self, request):
-        data = request.data
-        product_id = data.get('product_id')
-        order_report_id = data.get('order_report_id')
-        order_id = data.get('order_id')
-        cost_input = data.get('cost')
-        cost_per_unit = data.get('cost_per_unit')
+        raw_data = request.data
 
-        if not product_id:
+        # Hỗ trợ truyền danh sách trực tiếp hoặc dạng {"order_report_id": id, "items": [...]}
+        if isinstance(raw_data, list):
+            items_to_process = raw_data
+            shared_order_report_id = None
+            shared_order_id = None
+            is_batch = True
+        elif isinstance(raw_data, dict) and isinstance(raw_data.get('items'), list):
+            items_to_process = raw_data['items']
+            shared_order_report_id = raw_data.get('order_report_id')
+            shared_order_id = raw_data.get('order_id')
+            is_batch = True
+        else:
+            items_to_process = [raw_data]
+            shared_order_report_id = None
+            shared_order_id = None
+            is_batch = False
+
+        if not items_to_process:
             return Response(
-                {"error": "Vui lòng cung cấp 'product_id' để tạo báo cáo sản phẩm"},
+                {"error": "Danh sách mặt hàng tạo báo cáo không được để trống"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         auth_token = getattr(request, 'auth', None)
+        created_reports = []
 
-        # 1. Kiểm tra sản phẩm từ Product Service
-        product_data = get_product_data(product_id, auth_token)
-        if not product_data:
-            return Response(
-                {"error": f"Không tìm thấy sản phẩm với ID {product_id} từ Product Service"},
-                status=status.HTTP_404_NOT_FOUND
+        for data in items_to_process:
+            product_id = data.get('product_id')
+            order_report_id = data.get('order_report_id', shared_order_report_id)
+            order_id = data.get('order_id', shared_order_id)
+            cost_input = data.get('cost')
+            cost_per_unit = data.get('cost_per_unit')
+
+            if not product_id:
+                return Response(
+                    {"error": "Vui lòng cung cấp 'product_id' để tạo báo cáo sản phẩm"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # 1. Kiểm tra sản phẩm từ Product Service
+            product_data = get_product_data(product_id, auth_token)
+            if not product_data:
+                return Response(
+                    {"error": f"Không tìm thấy sản phẩm với ID {product_id} từ Product Service"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            total_sold = 0
+            revenue = Decimal('0.00')
+            order_report_instance = None
+
+            # 2. Xử lý dữ liệu bán hàng từ Order Service
+            if order_report_id:
+                try:
+                    order_report_instance = OrderReport.objects.get(pk=order_report_id)
+                except OrderReport.DoesNotExist:
+                    return Response(
+                        {"error": f"Không tìm thấy báo cáo đơn hàng với ID {order_report_id}"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+                order_data = get_order_data(order_report_instance.order_id, auth_token)
+                if order_data:
+                    matching_items = [it for it in order_data.get('items', []) if it['product_id'] == int(product_id)]
+                    if matching_items:
+                        total_sold = sum(it['quantity'] for it in matching_items)
+                        revenue = sum(it['total_price'] for it in matching_items)
+                    elif 'total_sold' not in data and 'revenue' not in data:
+                        return Response(
+                            {"error": f"Sản phẩm ID {product_id} không tồn tại trong đơn hàng #{order_report_instance.order_id}"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                elif 'total_sold' not in data and 'revenue' not in data:
+                    return Response(
+                        {"error": f"Không thể lấy thông tin đơn hàng #{order_report_instance.order_id} từ Order Service"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+            elif order_id:
+                order_data = get_order_data(order_id, auth_token)
+                if not order_data:
+                    return Response(
+                        {"error": f"Không tìm thấy đơn hàng với ID {order_id} từ Order Service"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+                matching_items = [it for it in order_data.get('items', []) if it['product_id'] == int(product_id)]
+                if not matching_items and 'total_sold' not in data and 'revenue' not in data:
+                    return Response(
+                        {"error": f"Sản phẩm ID {product_id} không tồn tại trong đơn hàng #{order_id}"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                total_sold = sum(it['quantity'] for it in matching_items)
+                revenue = sum(it['total_price'] for it in matching_items)
+                order_report_instance = OrderReport.objects.filter(order_id=order_id).first()
+
+            else:
+                all_items = get_all_order_items_for_product(product_id, auth_token)
+                total_sold = sum(it['quantity'] for it in all_items)
+                revenue = sum(it['total_price'] for it in all_items)
+
+            # Cho phép ghi đè nếu client truyền trực tiếp total_sold hoặc revenue
+            if 'total_sold' in data and data['total_sold'] is not None:
+                try:
+                    total_sold = int(data['total_sold'])
+                except (ValueError, TypeError):
+                    pass
+
+            if 'revenue' in data and data['revenue'] is not None:
+                try:
+                    revenue = Decimal(str(data['revenue']))
+                except Exception:
+                    pass
+
+            # 3. Tính toán chi phí (Cost) và lợi nhuận (Profit)
+            if cost_input is not None:
+                try:
+                    cost = Decimal(str(cost_input))
+                except Exception:
+                    return Response({"error": "Giá trị 'cost' không hợp lệ"}, status=status.HTTP_400_BAD_REQUEST)
+            elif cost_per_unit is not None:
+                try:
+                    cost = (Decimal(str(cost_per_unit)) * total_sold).quantize(Decimal('0.01'))
+                except Exception:
+                    return Response({"error": "Giá trị 'cost_per_unit' không hợp lệ"}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                # Ước tính chi phí mặc định là 70% doanh thu (tỷ suất giá vốn chuẩn)
+                cost = (revenue * Decimal('0.70')).quantize(Decimal('0.01'))
+
+            profit = revenue - cost
+
+            # 4. Lưu vào cơ sở dữ liệu
+            product_report = ProductReport.objects.create(
+                order_report=order_report_instance,
+                product_id=product_id,
+                total_sold=total_sold,
+                revenue=revenue,
+                cost=cost,
+                profit=profit
             )
+            created_reports.append(product_report)
 
-        total_sold = 0
-        revenue = Decimal('0.00')
-        order_report_instance = None
+        if is_batch:
+            serializer = ProductReportSerializer(created_reports, many=True)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-        # 2. Xử lý dữ liệu bán hàng từ Order Service
-        # Trường hợp 2.1: Báo cáo sản phẩm trong một OrderReport cụ thể
-        if order_report_id:
-            try:
-                order_report_instance = OrderReport.objects.get(pk=order_report_id)
-            except OrderReport.DoesNotExist:
-                return Response(
-                    {"error": f"Không tìm thấy báo cáo đơn hàng với ID {order_report_id}"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            order_data = get_order_data(order_report_instance.order_id, auth_token)
-            if not order_data:
-                return Response(
-                    {"error": f"Không thể lấy thông tin đơn hàng #{order_report_instance.order_id} từ Order Service"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            # Tìm sản phẩm trong danh sách items của đơn hàng
-            matching_items = [it for it in order_data.get('items', []) if it['product_id'] == int(product_id)]
-            if not matching_items:
-                return Response(
-                    {"error": f"Sản phẩm ID {product_id} không tồn tại trong đơn hàng #{order_report_instance.order_id}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            total_sold = sum(it['quantity'] for it in matching_items)
-            revenue = sum(it['total_price'] for it in matching_items)
-
-        # Trường hợp 2.2: Báo cáo sản phẩm trong một Order cụ thể (truyền order_id)
-        elif order_id:
-            order_data = get_order_data(order_id, auth_token)
-            if not order_data:
-                return Response(
-                    {"error": f"Không tìm thấy đơn hàng với ID {order_id} từ Order Service"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            matching_items = [it for it in order_data.get('items', []) if it['product_id'] == int(product_id)]
-            if not matching_items:
-                return Response(
-                    {"error": f"Sản phẩm ID {product_id} không tồn tại trong đơn hàng #{order_id}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            total_sold = sum(it['quantity'] for it in matching_items)
-            revenue = sum(it['total_price'] for it in matching_items)
-
-            # Kiểm tra xem đơn hàng này đã có OrderReport chưa, nếu có thì liên kết
-            order_report_instance = OrderReport.objects.filter(order_id=order_id).first()
-
-        # Trường hợp 2.3: Báo cáo tổng hợp sản phẩm trên toàn bộ các đơn hàng
-        else:
-            all_items = get_all_order_items_for_product(product_id, auth_token)
-            total_sold = sum(it['quantity'] for it in all_items)
-            revenue = sum(it['total_price'] for it in all_items)
-
-        # Cho phép ghi đè nếu client truyền trực tiếp total_sold hoặc revenue
-        if 'total_sold' in data:
-            try:
-                total_sold = int(data['total_sold'])
-            except (ValueError, TypeError):
-                pass
-
-        if 'revenue' in data:
-            try:
-                revenue = Decimal(str(data['revenue']))
-            except Exception:
-                pass
-
-        # 3. Tính toán chi phí (Cost) và lợi nhuận (Profit)
-        if cost_input is not None:
-            try:
-                cost = Decimal(str(cost_input))
-            except Exception:
-                return Response({"error": "Giá trị 'cost' không hợp lệ"}, status=status.HTTP_400_BAD_REQUEST)
-        elif cost_per_unit is not None:
-            try:
-                cost = (Decimal(str(cost_per_unit)) * total_sold).quantize(Decimal('0.01'))
-            except Exception:
-                return Response({"error": "Giá trị 'cost_per_unit' không hợp lệ"}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            # Ước tính chi phí mặc định là 70% doanh thu (tỷ suất giá vốn chuẩn)
-            cost = (revenue * Decimal('0.70')).quantize(Decimal('0.01'))
-
-        profit = revenue - cost
-
-        # 4. Lưu vào cơ sở dữ liệu
-        product_report = ProductReport.objects.create(
-            order_report=order_report_instance,
-            product_id=product_id,
-            total_sold=total_sold,
-            revenue=revenue,
-            cost=cost,
-            profit=profit
-        )
-
-        serializer = ProductReportSerializer(product_report)
+        serializer = ProductReportSerializer(created_reports[0])
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
@@ -231,7 +257,11 @@ class OrderReportListCreateAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        total_revenue = Decimal(str(order_data.get('total_amount', '0.00')))
+        total_revenue = (
+            Decimal(str(data.get('total_revenue')))
+            if data.get('total_revenue') is not None
+            else Decimal(str(order_data.get('total_amount', '0.00')))
+        )
 
         # 2. Xử lý & tính toán chi phí (total_cost) và lợi nhuận (total_profit)
         if cost_input is not None:

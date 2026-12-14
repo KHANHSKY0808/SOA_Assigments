@@ -43,12 +43,12 @@ class ProductDetailAPIView(APIView):
         serializer = ProductSerializer(product)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
-    # PUT /products/<id>: Cập nhật thông tin sản phẩm
+    # PUT /products/<id>: Cập nhật thông tin sản phẩm (hỗ trợ cập nhật toàn bộ hoặc chỉ cập nhật tồn kho quantity)
     def put(self, request, pk):
         product = self.get_object(pk)
         if not product:
             return Response({"error": "Không tìm thấy sản phẩm"}, status=status.HTTP_404_NOT_FOUND)
-        serializer = ProductSerializer(product, data=request.data)
+        serializer = ProductSerializer(product, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_200_OK)

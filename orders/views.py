@@ -284,6 +284,7 @@ class OrderItemListCreateAPIView(APIView):
         unit_price = Decimal(str(request.data.get('unit_price') or product_info['price']))
         product_name = request.data.get('product_name') or product_info['name']
         total_price = unit_price * quantity
+        skip_stock_update = bool(request.data.get('skip_stock_update', False))
 
         with transaction.atomic():
             item = OrderItem.objects.create(
@@ -295,8 +296,9 @@ class OrderItemListCreateAPIView(APIView):
                 total_price=total_price
             )
 
-            # Trừ tồn kho
-            update_product_stock(product_id, available_stock - quantity, auth_token)
+            # Trừ tồn kho (trừ khi quy trình bán hàng gọi PUT /products/<id> tường minh ở bước kế tiếp)
+            if not skip_stock_update:
+                update_product_stock(product_id, available_stock - quantity, auth_token)
 
             # Cập nhật tổng tiền đơn hàng
             order.total_amount = sum(i.total_price for i in order.items.all())

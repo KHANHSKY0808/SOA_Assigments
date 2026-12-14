@@ -56,7 +56,29 @@ services:
     networks:
       - soa-network
 
+  # Service 4: Sales Workflow Orchestrator, Client Web UI & Swagger UI (Cổng 8004)
+  sales-service:
+    build: .
+    container_name: sales-service
+    command: python manage.py runserver 0.0.0.0:8004
+    ports:
+      - "8004:8004"
+    volumes:
+      - .:/app
+    depends_on:
+      - auth-product-service
+      - order-service
+      - report-service
+    environment:
+      - PYTHONUNBUFFERED=1
+      - AUTH_SERVICE_URL=http://auth-product-service:8001/api/auth/
+      - PRODUCT_SERVICE_URL=http://auth-product-service:8001/products
+      - ORDER_SERVICE_URL=http://order-service:8002/orders
+      - REPORT_SERVICE_URL=http://report-service:8003/reports
+    restart: unless-stopped
+    networks:
+      - soa-network
+
 networks:
   soa-network:
     driver: bridge
-

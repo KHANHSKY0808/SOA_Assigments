@@ -1,0 +1,293 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-soa-sales-workflow-2026",
+    "name": "SOA Sales Workflow (End-to-End)",
+    "description": "Bộ kiểm thử quy trình bán hàng SOA đầy đủ: Đăng nhập JWT -> Chọn sản phẩm (:8001) -> Tạo đơn hàng & Chi tiết (:8002) -> Cập nhật tồn kho (:8001) -> Hoàn tất thanh toán/vận chuyển (:8002) -> Lập báo cáo & Thống kê (:8003) + Orchestrator (:8004).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "product_host", "value": "http://localhost:8001" },
+    { "key": "order_host", "value": "http://localhost:8002" },
+    { "key": "report_host", "value": "http://localhost:8003" },
+    { "key": "sales_host", "value": "http://localhost:8004" },
+    { "key": "token", "value": "" },
+    { "key": "product_id", "value": "1" },
+    { "key": "product_price", "value": "650000.00" },
+    { "key": "new_stock", "value": "13" },
+    { "key": "order_id", "value": "" },
+    { "key": "order_report_id", "value": "" },
+    { "key": "product_report_id", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Auth - Login (Lấy JWT Token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Login 200 OK', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "if (json.token) { pm.collectionVariables.set('token', json.token); }"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userName\": \"admin\",\n  \"password\": \"admin123\"\n}"
+        },
+        "url": "{{product_host}}/login/"
+      }
+    },
+    {
+      "name": "1. Chọn sản phẩm - GET /products",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Get products 200 OK', () => pm.response.to.have.status(200));",
+              "const list = pm.response.json();",
+              "if (Array.isArray(list) && list.length > 0) {",
+              "  const p = list[0];",
+              "  pm.collectionVariables.set('product_id', String(p.id));",
+              "  pm.collectionVariables.set('product_price', String(p.price));",
+              "  pm.collectionVariables.set('new_stock', String(Math.max(0, Number(p.quantity) - 2)));",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{product_host}}/products"
+      }
+    },
+    {
+      "name": "2A. Tạo đơn hàng - POST /orders",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Create order 201 Created', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "if (json.id) { pm.collectionVariables.set('order_id', String(json.id)); }"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"Nguyễn Văn A\",\n  \"customer_email\": \"vana@example.com\",\n  \"status\": \"pending\"\n}"
+        },
+        "url": "{{order_host}}/orders"
+      }
+    },
+    {
+      "name": "2B. Thêm sản phẩm vào đơn - POST /order_items",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Add order item 201 Created', () => pm.response.to.have.status(201));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_id\": {{order_id}},\n  \"product_id\": {{product_id}},\n  \"quantity\": 2,\n  \"unit_price\": \"{{product_price}}\",\n  \"skip_stock_update\": true\n}"
+        },
+        "url": "{{order_host}}/order_items"
+      }
+    },
+    {
+      "name": "2C. Cập nhật tồn kho sản phẩm - PUT /products/:id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Update product stock 200 OK', () => pm.response.to.have.status(200));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": {{new_stock}}\n}"
+        },
+        "url": "{{product_host}}/products/{{product_id}}"
+      }
+    },
+    {
+      "name": "3. Thanh toán & Vận chuyển hoàn tất - PUT /orders/:id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Complete order 200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('Order status is completed', () => pm.expect(pm.response.json().status).to.eql('completed'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"completed\"\n}"
+        },
+        "url": "{{order_host}}/orders/{{order_id}}"
+      }
+    },
+    {
+      "name": "4A. Tạo báo cáo đơn hàng - POST /reports/orders",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Create order report 201 Created', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "if (json.id) { pm.collectionVariables.set('order_report_id', String(json.id)); }"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_id\": {{order_id}},\n  \"total_cost\": \"910000.00\",\n  \"auto_create_product_reports\": false\n}"
+        },
+        "url": "{{report_host}}/reports/orders"
+      }
+    },
+    {
+      "name": "4B. Tạo báo cáo sản phẩm - POST /reports/products",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Create product report 201 Created', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "if (json.id) { pm.collectionVariables.set('product_report_id', String(json.id)); }"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_report_id\": {{order_report_id}},\n  \"product_id\": {{product_id}},\n  \"total_sold\": 2,\n  \"revenue\": \"1300000.00\",\n  \"cost\": \"910000.00\"\n}"
+        },
+        "url": "{{report_host}}/reports/products"
+      }
+    },
+    {
+      "name": "5A. Thống kê - GET /reports/orders",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{report_host}}/reports/orders"
+      }
+    },
+    {
+      "name": "5B. Thống kê chi tiết đơn - GET /reports/orders/:id",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{report_host}}/reports/orders/{{order_report_id}}"
+      }
+    },
+    {
+      "name": "5C. Thống kê - GET /reports/products",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{report_host}}/reports/products"
+      }
+    },
+    {
+      "name": "5D. Thống kê chi tiết sản phẩm - GET /reports/products/:id",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{report_host}}/reports/products/{{product_report_id}}"
+      }
+    },
+    {
+      "name": "6. [Orchestrator] Chạy trọn quy trình 5 bước - POST /sales/workflow",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"Trần Thị B\",\n  \"customer_email\": \"thib@example.com\",\n  \"items\": [\n    {\n      \"product_id\": {{product_id}},\n      \"quantity\": 1,\n      \"unit_price\": \"{{product_price}}\",\n      \"cost\": \"455000.00\"\n    }\n  ]\n}"
+        },
+        "url": "{{sales_host}}/sales/workflow"
+      }
+    },
+    {
+      "name": "7. [Orchestrator] Tổng hợp thống kê bán hàng - GET /sales/statistics",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{sales_host}}/sales/statistics"
+      }
+    }
+  ]
+}
+

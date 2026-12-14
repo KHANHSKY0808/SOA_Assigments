@@ -294,13 +294,32 @@ curl -X POST http://localhost:8003/reports/orders \
 
 ---
 
+### Step 5: Sales Workflow Orchestrator, Client UI & Swagger (`http://localhost:8004`)
+
+| Resource / Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| **Web Client UI** | `http://localhost:8004/` or `/client/` | Interactive shopping, checkout, order fulfillment, report creation, KPI dashboard & live SOA API trace |
+| **Swagger UI** | `http://localhost:8004/swagger/` | Interactive OpenAPI 3.0.3 explorer for all services (`:8001`, `:8002`, `:8003`, `:8004`) |
+| **OpenAPI Schema** | `GET /api/schema/` | Raw OpenAPI 3.0.3 JSON specification |
+| `GET` | `/sales/products` | Browse products with stock badges and suggested unit cost |
+| `POST` | `/sales/purchase` | Executes `GET /products` → `POST /orders` → `POST /order_items` → `PUT /products/:id` |
+| `PUT` | `/sales/orders/<id>/complete` | Completes 3rd-party payment & shipping (`PUT /orders/:id` → `completed`) |
+| `POST` | `/sales/orders/<id>/report` | Generates order & product reports (`POST /reports/orders` → `POST /reports/products`) |
+| `POST` | `/sales/workflow` | Runs the complete 5-step end-to-end sales workflow in one call |
+| `GET` | `/sales/statistics` | Aggregates sales KPIs, profit margin, top products, and detailed reports |
+
+**Postman Collection:** Import [`SOA_Sales_Workflow.postman_collection.json`](./SOA_Sales_Workflow.postman_collection.json) into Postman to run the entire workflow with automated variable chaining (`token`, `product_id`, `order_id`, `order_report_id`).
+
+---
+
 ## 6. Automated Test Suite
 
-The project includes 15 automated unit and integration tests covering:
+The project includes 21 automated unit and end-to-end integration tests covering:
 - JWT Token authentication and rejection of unauthorized requests (401 Unauthorized).
-- Inventory validation: checking stock, rejecting out-of-stock orders, stock deduction, and restock upon cancellation.
+- Inventory validation: checking stock, rejecting out-of-stock orders, stock deduction, partial `PUT /products/:id`, and restock upon cancellation.
 - Full CRUD workflows for Orders and Order Items.
-- Real-time computation of revenue, cost, and net profit in Order Reports and Product Reports.
+- Real-time computation of revenue, cost, and net profit in Order Reports and Product Reports (including batch creation).
+- End-to-end 5-step Sales Workflow Orchestrator, Sales Statistics KPIs, Client Web UI, Swagger UI, OpenAPI schema, and CORS preflight headers.
 
 Run the test suite:
 ```powershell
@@ -308,5 +327,5 @@ Run the test suite:
 ```
 **Test Results:**
 ```text
-Ran 15 tests in 0.081s - OK
+Ran 21 tests in 0.287s - OK
 ```
